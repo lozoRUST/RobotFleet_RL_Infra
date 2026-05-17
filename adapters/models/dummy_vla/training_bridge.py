@@ -1,4 +1,4 @@
-import numpy as np, torch, torch.nn as nn
+import torch, torch.nn as nn
 from core.contracts.model_source_adapter import ModelSourceRef
 from core.contracts.training_bridge import TrainableHandle, TrainStepOutput, ParameterGroup
 from core.contracts.algorithm_plugin import LossParts
@@ -31,13 +31,16 @@ class DummyTrainingBridge:
             extras={"tensor": loss_tensor},
         )
 
-    def optimizer_step(self, loss: LossParts) -> TrainStepOutput:
+    def optimizer_step(self, model: DummyTrainableHandle, loss: LossParts) -> TrainStepOutput:
         tensor_loss = loss.extras.get("tensor")
         if tensor_loss is not None and isinstance(tensor_loss, torch.Tensor):
             tensor_loss.backward()
+            model.optimizer.step()
+            model.optimizer.zero_grad()
+            model.global_step += 1
         return TrainStepOutput(
             loss_total=loss.total, loss_by_task=loss.by_task,
-            loss_by_source={}, global_step=0
+            loss_by_source={}, global_step=model.global_step
         )
 
     def trainable_parameter_groups(self, cfg: dict) -> list[ParameterGroup]:

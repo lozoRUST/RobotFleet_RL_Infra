@@ -13,7 +13,8 @@ class DummyCheckpointCodec:
         path = os.path.join(store_uri, f"{ckpt_id}.pkl")
         with open(path, "wb") as f:
             pickle.dump(model, f)
-        checksum = hashlib.sha256(open(path, "rb").read()).hexdigest()
+        with open(path, "rb") as f:
+            checksum = hashlib.sha256(f.read()).hexdigest()
         return CheckpointArtifact(
             checkpoint_id=ckpt_id,
             artifact_uri=path,
