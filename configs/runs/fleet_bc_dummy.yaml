@@ -1,0 +1,39 @@
+run:
+  name: fleet_bc_dummy
+  mode: sim_loop
+  seed: 42
+model:
+  family: dummy_vla
+  adapter_stack:
+    source: adapters.models.dummy_vla.source_adapter.DummySourceAdapter
+    observation_codec: adapters.models.dummy_vla.observation_codec.DummyObservationCodec
+    action_codec: adapters.models.dummy_vla.action_codec.DummyActionCodec
+    data_bridge: adapters.models.dummy_vla.data_bridge.DummyDataBridge
+    training_bridge: adapters.models.dummy_vla.training_bridge.DummyTrainingBridge
+    checkpoint_codec: adapters.models.dummy_vla.checkpoint_codec.DummyCheckpointCodec
+algorithm:
+  name: bc
+  plugin: adapters.algorithms.bc.plugin.BCPlugin
+data:
+  online_buffer_uri: /tmp/robotfleet/episodes
+  offline_buffer_uri: /tmp/robotfleet/offline
+  payload_format: zarr
+  metadata_format: parquet
+sampler:
+  name: loss_adaptive_task_balanced
+  window_size: 200
+  online_boost_alpha: 1.5
+  online_ratio_min: 0.2
+  online_ratio_max: 0.8
+learner:
+  publish_every_steps: 25
+distribution:
+  checkpoint_store_uri: /tmp/robotfleet/checkpoints
+  update_boundary: episode
+tasks:
+  - task_id: sim_task_a
+    prompt_template: "Pick up the {object}"
+    weight: 1.0
+  - task_id: sim_task_b
+    prompt_template: "Place the cube in the box"
+    weight: 1.0

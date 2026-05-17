@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robotfleet-rl-infra"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "pyarrow>=14.0",
+    "zarr>=2.16",
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "nats-py>=2.6",
+    "boto3>=1.34",
+    "s3fs>=2024.2",
+    "tqdm",
+]
+
+[project.optional-dependencies]
+learner = ["torch>=2.2"]
+dev = ["pytest>=8", "pytest-asyncio", "ruff"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["core*", "adapters*", "cloud*", "learner*", "actor*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
