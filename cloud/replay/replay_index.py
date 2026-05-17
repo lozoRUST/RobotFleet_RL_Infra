@@ -1,4 +1,5 @@
 from __future__ import annotations
+import random
 from collections import defaultdict
 from core.schemas.episode import EpisodeManifest
 
@@ -20,3 +21,18 @@ class ReplayIndex:
 
     def get_manifests(self, task_id: str) -> list[EpisodeManifest]:
         return self._manifests.get(task_id, [])
+
+    def num_intervention_frames(self, task_id: str) -> int:
+        """Count total frames that are inside any InterventionSegment across all episodes for this task."""
+        manifests = self._manifests.get(task_id, [])
+        total = 0
+        for manifest in manifests:
+            for seg in manifest.intervention_segments:
+                total += seg.end_frame - seg.start_frame
+        return total
+
+    def sample_interventions(self, task_id: str, n: int) -> list[EpisodeManifest]:
+        """Return up to n randomly sampled manifests that have at least one intervention segment."""
+        manifests = self._manifests.get(task_id, [])
+        intervention_manifests = [m for m in manifests if len(m.intervention_segments) > 0]
+        return random.sample(intervention_manifests, min(n, len(intervention_manifests)))
