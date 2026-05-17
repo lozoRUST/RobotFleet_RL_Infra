@@ -8,6 +8,9 @@ class DummyModel(nn.Module):
         super().__init__()
         self.linear = nn.Linear(7, 7)
 
+    def forward(self, x):
+        return self.linear(x)
+
 class DummyTrainableHandle(TrainableHandle):
     def __init__(self, model: DummyModel, optimizer: torch.optim.Optimizer):
         self.model = model

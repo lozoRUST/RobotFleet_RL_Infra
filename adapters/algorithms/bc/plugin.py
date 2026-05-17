@@ -28,13 +28,13 @@ class BCPlugin:
     def validate_capability(self, capability: ModelCapability) -> None:
         """Ensure the model supports supervised loss."""
         if not capability.supports_supervised_loss:
-            raise ValueError("BC requires model to support supervised loss")
+            raise ValueError("BC requires supervised_loss support")
 
     def initialize(self, trainable: TrainableHandle, cfg: dict) -> AlgorithmState:
         """Initialize BC training state."""
         return AlgorithmState(
             step=0,
-            metadata={"config": cfg}
+            extras={"config": cfg}
         )
 
     def compute_loss(self, trainable: TrainableHandle, batch: dict,
