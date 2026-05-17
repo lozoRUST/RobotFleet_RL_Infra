@@ -4,6 +4,7 @@ import random
 from collections import deque
 
 from core.contracts.replay_store import SampleSpec
+from core.contracts.training_bridge import TrainStepOutput
 
 
 class TaskBalancedAdaptiveSampler:
@@ -70,3 +71,14 @@ class TaskBalancedAdaptiveSampler:
         for task_id, _ in loss_by_task.items():
             if task_id in self._online_losses:
                 self.record_loss(task_id, online_loss, offline_loss)
+
+    def record_loss_from_train_step(self, train_step_output: TrainStepOutput) -> None:
+        """Unpack TrainStepOutput and update metrics via update_metrics()."""
+        self.update_metrics(
+            train_step_output.loss_by_task,
+            train_step_output.loss_by_source
+        )
+
+    def online_ratio_by_task(self) -> dict[str, float]:
+        """Return current online ratio for each task."""
+        return {task_id: self.online_ratio(task_id) for task_id in self.task_ids}
