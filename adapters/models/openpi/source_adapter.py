@@ -18,12 +18,12 @@ class OpenPISourceAdapter:
             family="openpi",
             uri=cfg.get("checkpoint_uri", ""),
             config_name=cfg.get("official_config_name", ""),
-            repo_ref=cfg.get("backend", "jax"),
+            repo_ref=cfg.get("backend", "torch"),
             extras={
                 "official_config_name": cfg.get("official_config_name", ""),
                 "checkpoint_uri": cfg.get("checkpoint_uri", ""),
                 "asset_id": cfg.get("asset_id"),
-                "backend": cfg.get("backend", "jax"),
+                "backend": cfg.get("backend", "torch"),
                 "expected_git_sha": cfg.get("expected_git_sha"),
             },
         )
@@ -39,7 +39,7 @@ class OpenPISourceAdapter:
             supports_diffusion_or_flow_loss=True,
             supports_lora_export=False,
             supports_partial_weight_export=False,
-            framework="jax",
+            framework="torch",
         )
 
     def load_official_config(self, cfg: dict) -> dict:
@@ -48,7 +48,7 @@ class OpenPISourceAdapter:
             "official_config_name": cfg.get("official_config_name", ""),
             "checkpoint_uri": cfg.get("checkpoint_uri", ""),
             "asset_id": cfg.get("asset_id"),
-            "backend": cfg.get("backend", "jax"),
+            "backend": cfg.get("backend", "torch"),
         }
 
     def validate_source_version(self, source: ModelSourceRef) -> None:
