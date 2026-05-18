@@ -11,7 +11,7 @@ Actor N ──┘    NATS Event Bus ──▶└──────────�
             (validate + index)   (task-balanced online/offline)
 ```
 
-**已通过测试：191 个（unit / contract / integration / e2e / load）**
+**已通过测试：203 个（unit / contract / integration / e2e / load）**
 
 ---
 
@@ -76,13 +76,18 @@ RobotFleet_RL_Infra/
 │   │   │   ├── checkpoint_codec.py  # Pickle-based 检查点
 │   │   │   └── data_bridge.py       # 合成随机批次
 │   │   │
-│   │   ├── openpi/              # OpenPI (π0) JAX 模型适配器
-│   │   │   ├── source_adapter.py    # 懒加载 create_trained_policy
+│   │   ├── openpi/              # OpenPI (π0) PyTorch 模型适配器（本地推理，无 JAX）
+│   │   │   ├── model/               # PI0Pytorch 包装子包
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── config.py        # Pi0AdapterConfig 纯 Python 数据类
+│   │   │   │   └── pi0_model.py     # build_pi0_torch(cfg) 工厂函数
+│   │   │   ├── source_adapter.py    # framework="torch"，无 JAX 依赖
 │   │   │   ├── observation_codec.py # LiberoInputs 兼容格式，动态相机语义
 │   │   │   ├── action_codec.py      # horizon=16, dim=32 默认
-│   │   │   ├── runtime_bridge.py    # 包装 WebsocketClientPolicy（可注入）
-│   │   │   ├── data_bridge_lerobot.py # LeRobot data/meta 目录结构
-│   │   │   └── checkpoint_codec.py  # .tar.gz 打包 JAX params
+│   │   │   ├── training_bridge.py   # OpenPITrainingBridge：分词+前向+AdamW 优化
+│   │   │   ├── runtime_bridge.py    # 双模式：本地 GPU 推理 或 WebSocket 远程
+│   │   │   ├── data_bridge_lerobot.py # 可配置批次（action_dim/horizon/state_dim）
+│   │   │   └── checkpoint_codec.py  # torch.save/load state_dict → .pt 文件
 │   │   │
 │   │   └── openvla_oft/         # OpenVLA-OFT PyTorch 模型适配器
 │   │       ├── source_adapter.py    # 懒加载 experiments.robot.* (避免 dlimp 依赖)
@@ -139,7 +144,9 @@ RobotFleet_RL_Infra/
 │       └── metrics.py           # Prometheus 指标（上传延迟、动作块欠载）
 │
 ├── configs/
-│   └── runs/fleet_bc_dummy.yaml # M0 烟测配置示例
+│   └── runs/
+│       ├── fleet_bc_dummy.yaml      # M0 烟测配置示例（dummy_vla + BC）
+│       └── fleet_bc_openpi.yaml     # OpenPI (π0) PyTorch 全栈配置
 │
 ├── ops/docker/                  # 容器化部署
 │   ├── actor.Dockerfile         # python:3.10-slim，无 GPU
@@ -221,7 +228,7 @@ pip install -e ".[dev,learner]"
 ### 验证环境
 
 ```bash
-# 运行全量测试（191 个）
+# 运行全量测试（203 个）
 pytest tests/ -q
 
 # 运行 M0 端到端闭环测试
@@ -299,39 +306,35 @@ pytest tests/e2e/test_single_sim_actor.py -v -s
 
 #### OpenPI (π0)
 
-```yaml
-# configs/runs/fleet_bc_openpi.yaml
-model:
-  family: openpi
-  adapter_stack:
-    source:           adapters.models.openpi.source_adapter.OpenPISourceAdapter
-    observation_codec:adapters.models.openpi.observation_codec.OpenPIObservationCodec
-    action_codec:     adapters.models.openpi.action_codec.OpenPIActionCodec
-    data_bridge:      adapters.models.openpi.data_bridge_lerobot.OpenPIDataBridge
-    training_bridge:  <your_jax_training_bridge>      # 实现 TrainingBridge Protocol
-    checkpoint_codec: adapters.models.openpi.checkpoint_codec.OpenPICheckpointCodec
-```
+运行配置已内置（`configs/runs/fleet_bc_openpi.yaml`），完整 PyTorch 栈，无需 JAX 运行时或远程服务器：
 
 ```python
 from core.registry.model_registry import ModelRegistry
+from adapters.models.openpi.training_bridge import OpenPITrainingBridge
+from adapters.models.openpi.model.config import Pi0AdapterConfig
+from adapters.models.openpi.model.pi0_model import build_pi0_torch
 import yaml
 
 cfg = yaml.safe_load(open("configs/runs/fleet_bc_openpi.yaml"))
 model_stack = ModelRegistry.create(cfg["model"])
 
-# 使用远程推理服务器（WebSocket）
+# 本地 GPU 推理（默认，无需 WebSocket 服务器）
 from adapters.models.openpi.runtime_bridge import OpenPIRuntimeBridge
-from openpi_client.websocket_client_policy import WebsocketClientPolicy
 
-client = WebsocketClientPolicy(host="localhost", port=8000)
+model = build_pi0_torch(Pi0AdapterConfig(action_dim=32, action_horizon=16))
 runtime = OpenPIRuntimeBridge(
     observation_codec=model_stack.observation_codec,
-    client=client
+    model=model,   # 本地 GPU 模式
 )
-
-# 推理
 obs = {"base_0_rgb": image_array, "state": state_array, "prompt": "pick up the cube"}
 action_chunk = runtime.infer(obs)  # shape: (16, 32)
+
+# 也可使用远程 WebSocket 服务器（兼容旧模式）
+# from openpi_client.websocket_client_policy import WebsocketClientPolicy
+# runtime = OpenPIRuntimeBridge(
+#     observation_codec=model_stack.observation_codec,
+#     client=WebsocketClientPolicy(host="localhost", port=8000),
+# )
 ```
 
 #### OpenVLA-OFT
