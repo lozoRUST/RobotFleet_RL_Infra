@@ -1,0 +1,64 @@
+run:
+  name: fleet_bc_openpi
+  mode: sim_loop
+  seed: 42
+
+model:
+  family: openpi
+  adapter_stack:
+    source: adapters.models.openpi.source_adapter.OpenPISourceAdapter
+    observation_codec: adapters.models.openpi.observation_codec.OpenPIObservationCodec
+    action_codec: adapters.models.openpi.action_codec.OpenPIActionCodec
+    data_bridge: adapters.models.openpi.data_bridge_lerobot.OpenPIDataBridge
+    training_bridge: adapters.models.openpi.training_bridge.OpenPITrainingBridge
+    checkpoint_codec: adapters.models.openpi.checkpoint_codec.OpenPICheckpointCodec
+  config:
+    official_config_name: pi0_libero
+    checkpoint_uri: ""
+    asset_id: libero
+    backend: torch
+  model_config:
+    paligemma_variant: gemma_2b
+    action_expert_variant: gemma_300m
+    action_dim: 32
+    action_horizon: 16
+    max_token_len: 48
+    dtype: bfloat16
+    pi05: false
+    pytorch_compile_mode: null
+
+algorithm:
+  name: bc
+  plugin: adapters.algorithms.bc.plugin.BCPlugin
+
+data:
+  online_buffer_uri: /tmp/robotfleet/episodes
+  offline_buffer_uri: /tmp/robotfleet/offline
+  payload_format: zarr
+  metadata_format: parquet
+
+sampler:
+  name: loss_adaptive_task_balanced
+  window_size: 200
+  online_boost_alpha: 1.5
+  online_ratio_min: 0.2
+  online_ratio_max: 0.8
+
+learner:
+  device: cuda
+  lr: 1e-4
+  weight_decay: 1e-5
+  gradient_clip_norm: 1.0
+  publish_every_steps: 50
+
+distribution:
+  checkpoint_store_uri: /tmp/robotfleet/checkpoints
+  update_boundary: episode
+
+tasks:
+  - task_id: libero_pick
+    prompt_template: "pick up the {object}"
+    weight: 1.0
+  - task_id: libero_place
+    prompt_template: "place the cube in the bowl"
+    weight: 1.0
