@@ -1,0 +1,4 @@
+# Dev/test dependencies for robotfleet-rl-infra
+pytest>=8
+pytest-asyncio
+ruff
