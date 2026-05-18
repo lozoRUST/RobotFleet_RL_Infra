@@ -25,10 +25,11 @@ def test_from_dict():
     d = {"action_dim": 7, "action_horizon": 8}
     cfg = Pi0AdapterConfig(**d)
     assert cfg.action_dim == 7
+    assert cfg.action_horizon == 8
 
 
 def test_to_dict():
     cfg = Pi0AdapterConfig()
     d = cfg.to_dict()
     assert d["paligemma_variant"] == "gemma_2b"
-    assert "action_dim" in d
+    assert d["action_dim"] == 32
