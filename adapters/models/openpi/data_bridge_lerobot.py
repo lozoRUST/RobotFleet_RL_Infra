@@ -21,7 +21,9 @@ class OpenPIDataBridge:
     Synthetic data is used for M0/M2 smoke testing.
     """
 
-    def __init__(self, action_dim: int = 32, action_horizon: int = 16, state_dim: int = 8):
+    def __init__(self, action_dim: int = 32, action_horizon: int = 50, state_dim: int = 8):
+        # state_dim is the native Libero proprio dimension (8).
+        # Padding to action_dim (32) happens in training_bridge, not here.
         self._action_dim = action_dim
         self._action_horizon = action_horizon
         self._state_dim = state_dim
@@ -31,7 +33,7 @@ class OpenPIDataBridge:
 
     def build_training_batch(self, sample_specs: list, replay_store) -> dict:
         batch_size = sample_specs[0].batch_size if sample_specs else 4
-        rng = np.random.default_rng(seed=0)
+        rng = np.random.default_rng()
 
         prompts = [
             _DEFAULT_PROMPTS[i % len(_DEFAULT_PROMPTS)] for i in range(batch_size)

@@ -12,7 +12,8 @@ class Pi0AdapterConfig:
     paligemma_variant: str = "gemma_2b"
     action_expert_variant: str = "gemma_300m"
     action_dim: int = 32
-    action_horizon: int = 16
+    action_horizon: int = 50
+    proprio_dim: int = 8
     max_token_len: int = 48
     dtype: str = "bfloat16"
     pi05: bool = False

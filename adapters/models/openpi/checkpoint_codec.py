@@ -2,6 +2,7 @@ from __future__ import annotations
 import hashlib
 import os
 import uuid
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -51,13 +52,20 @@ class OpenPICheckpointCodec:
         with open(pt_path, "rb") as f:
             checksum = hashlib.sha256(f.read()).hexdigest()
 
+        extras: dict[str, Any] = {"global_step": model.global_step}
+        # Record spec hashes when provided so verify_compatibility can check them
+        if cfg.get("observation_spec_hash"):
+            extras["observation_spec_hash"] = cfg["observation_spec_hash"]
+        if cfg.get("action_spec_hash"):
+            extras["action_spec_hash"] = cfg["action_spec_hash"]
+
         return CheckpointArtifact(
             checkpoint_id=ckpt_id,
             artifact_uri=pt_path,
-            artifact_format="state_dict",
+            artifact_format="full_weights",
             checksum=checksum,
             model_family="openpi",
-            extras={"global_step": model.global_step},
+            extras=extras,
         )
 
     def import_for_training(
@@ -71,10 +79,10 @@ class OpenPICheckpointCodec:
         global_step = payload.get("global_step", 0)
 
         if target_model is None:
-            class _StateHolder(nn.Module):
-                def forward(self, x):
-                    return x
-            target_model = _StateHolder()
+            raise ValueError(
+                "target_model is required for import_for_training. "
+                "Build a model with build_pi0_torch() first."
+            )
 
         target_model.load_state_dict(state_dict)
         optimizer = torch.optim.AdamW(target_model.parameters(), lr=1e-4)
@@ -83,6 +91,24 @@ class OpenPICheckpointCodec:
             optimizer=optimizer,
             global_step=global_step,
         )
+
+    def load_for_actor_runtime(
+        self, artifact: CheckpointArtifact, runtime_cfg: dict
+    ) -> nn.Module:
+        """Load checkpoint for actor inference runtime."""
+        path = artifact.artifact_uri
+        data = torch.load(path, map_location="cpu", weights_only=True)
+        state_dict = data.get("state_dict", data)
+
+        # Build model from config if provided
+        from adapters.models.openpi.model.config import Pi0AdapterConfig
+        from adapters.models.openpi.model.pi0_model import build_pi0_torch
+
+        cfg = Pi0AdapterConfig(**runtime_cfg) if runtime_cfg else Pi0AdapterConfig()
+        model = build_pi0_torch(cfg)
+        model.load_state_dict(state_dict)
+        model.eval()
+        return model
 
     def verify_compatibility(
         self,

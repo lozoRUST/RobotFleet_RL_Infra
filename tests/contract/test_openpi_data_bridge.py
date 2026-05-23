@@ -111,7 +111,7 @@ def test_build_training_batch_correct_shapes():
     assert batch["observation/wrist_image"].shape == (batch_size, 224, 224, 3)
     assert batch["observation/state"].shape == (batch_size, 8)
     assert len(batch["prompt"]) == batch_size
-    assert batch["action"].shape == (batch_size, 16, 32)
+    assert batch["action"].shape == (batch_size, 50, 32)
 
 
 def test_build_training_batch_correct_dtypes():

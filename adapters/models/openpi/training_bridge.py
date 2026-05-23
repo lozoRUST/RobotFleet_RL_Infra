@@ -4,6 +4,7 @@ import dataclasses
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from core.contracts.model_source_adapter import ModelSourceRef
 from core.contracts.training_bridge import (
@@ -37,13 +38,16 @@ class OpenPITrainingBridge:
     TOKENIZER_ID = "google/paligemma-3b-pt-224"
 
     def __init__(self):
-        self._tokenizer = None
+        self.tokenizer = None
+        self._trainable: OpenPITrainableHandle | None = None
+        self._adapter_cfg: Pi0AdapterConfig | None = None
 
     def build_trainable_model(
         self, source: ModelSourceRef, cfg: dict
     ) -> OpenPITrainableHandle:
         model_cfg_dict = cfg.get("model_config", {})
         adapter_cfg = Pi0AdapterConfig(**model_cfg_dict) if model_cfg_dict else Pi0AdapterConfig()
+        self._adapter_cfg = adapter_cfg
         model = build_pi0_torch(adapter_cfg)
 
         lr = float(cfg.get("lr", 1e-4))
@@ -56,7 +60,9 @@ class OpenPITrainingBridge:
         device = torch.device(device_str)
         model = model.to(device)
 
-        return OpenPITrainableHandle(model=model, optimizer=optimizer)
+        handle = OpenPITrainableHandle(model=model, optimizer=optimizer)
+        self._trainable = handle
+        return handle
 
     def forward_for_supervised_loss(
         self, model: OpenPITrainableHandle, batch: dict
@@ -67,6 +73,10 @@ class OpenPITrainingBridge:
         actions = torch.as_tensor(
             np.asarray(batch["action"]), device=device, dtype=torch.float32
         )
+        # Zero-pad actions from native action dim to model action_dim (matching OpenPI PadStatesAndActions)
+        action_dim = self._adapter_cfg.action_dim if self._adapter_cfg else 32
+        if actions.shape[-1] < action_dim:
+            actions = F.pad(actions, (0, action_dim - actions.shape[-1]))
 
         model.model.train()
         loss_tensor = model.model(obs, actions)
@@ -78,9 +88,8 @@ class OpenPITrainingBridge:
             extras={"tensor": loss_scalar},
         )
 
-    def optimizer_step(
-        self, model: OpenPITrainableHandle, loss: LossParts
-    ) -> TrainStepOutput:
+    def optimizer_step(self, loss: LossParts) -> TrainStepOutput:
+        model = self._trainable
         tensor_loss: torch.Tensor = loss.extras["tensor"]
         model.optimizer.zero_grad()
         tensor_loss.backward()
@@ -118,7 +127,11 @@ class OpenPITrainingBridge:
         state = torch.as_tensor(
             np.asarray(batch["observation/state"]), device=device, dtype=torch.float32
         )
-        tok_ids, tok_mask = self._tokenize(batch["prompt"], device)
+        # Zero-pad state from proprio_dim to action_dim (matching OpenPI PadStatesAndActions)
+        action_dim = self._adapter_cfg.action_dim if self._adapter_cfg else 32
+        if state.shape[-1] < action_dim:
+            state = F.pad(state, (0, action_dim - state.shape[-1]))
+        tok_ids, tok_mask = self.tokenize(batch["prompt"], device)
 
         return _Observation(
             images=images,
@@ -134,14 +147,14 @@ class OpenPITrainingBridge:
             t = t.to(torch.float32) / 255.0 * 2.0 - 1.0
         return t
 
-    def _tokenize(
+    def tokenize(
         self, prompts: list[str], device: torch.device
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        if self._tokenizer is None:
+        if self.tokenizer is None:
             from transformers import AutoTokenizer
-            self._tokenizer = AutoTokenizer.from_pretrained(self.TOKENIZER_ID)
+            self.tokenizer = AutoTokenizer.from_pretrained(self.TOKENIZER_ID)
 
-        enc = self._tokenizer(
+        enc = self.tokenizer(
             prompts,
             return_tensors="pt",
             padding="max_length",

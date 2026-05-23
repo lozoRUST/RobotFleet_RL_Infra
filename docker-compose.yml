@@ -1,0 +1,206 @@
+# =============================================================================
+# RobotFleet RL Infra - Docker Compose 编排文件
+# =============================================================================
+# 完整部署编排：消息总线、对象存储、数据摄取、学习器、多actor实例
+#
+# 使用方法:
+#   docker compose up -d                          # 启动全部服务
+#   docker compose up -d nats minio ingestion     # 仅启动基础设施
+#   docker compose --profile gpu up -d            # 包含GPU学习器
+#
+# .env 文件示例（在项目根目录创建 .env）:
+#   NATS_URL=nats://nats:4222
+#   MINIO_ROOT_USER=robotfleet
+#   MINIO_ROOT_PASSWORD=robotfleet123
+#   OBJECT_STORE_URI=s3://robotfleet?endpoint_url=http://minio:9000&access_key=robotfleet&secret_key=robotfleet123
+#   CONFIG_PATH=/app/configs/runs/fleet_bc_dummy.yaml
+#   WAL_DIR=/data/wal
+#   METRICS_PORT=8000
+# =============================================================================
+
+version: "3.8"
+
+# ---------------------------------------------------------------------------
+# 共享数据卷定义
+# ---------------------------------------------------------------------------
+volumes:
+  # NATS 持久化存储（JetStream 消息流）
+  nats-data:
+  # MinIO 对象存储数据目录
+  minio-data:
+  # 模型检查点共享卷 —— 学习器写入、actor读取
+  checkpoints:
+
+services:
+  # =========================================================================
+  # NATS 消息总线
+  # =========================================================================
+  # 所有微服务间的异步通信核心，使用 JetStream 提供持久化消息队列。
+  # actor 上报经验数据、learner 发布新检查点通知均通过 NATS 传递。
+  nats:
+    image: nats:latest
+    container_name: robotfleet-nats
+    ports:
+      - "4222:4222"   # 客户端连接端口
+      - "8222:8222"   # HTTP 监控端口
+    volumes:
+      - nats-data:/data
+    command: ["--jetstream", "--store_dir", "/data"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nats-server", "--signal", "ldm"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # =========================================================================
+  # MinIO 对象存储（S3 兼容）
+  # =========================================================================
+  # 开发环境下替代 AWS S3 的本地对象存储。
+  # 用于存放离线数据集、在线经验回放缓冲区、模型检查点等大文件。
+  minio:
+    image: minio/minio
+    container_name: robotfleet-minio
+    ports:
+      - "9000:9000"   # S3 API 端口
+      - "9001:9001"   # Web 管理控制台
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-robotfleet}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-robotfleet123}
+    volumes:
+      - minio-data:/data
+    command: server /data --console-address ":9001"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # =========================================================================
+  # MinIO 初始化（一次性任务）
+  # =========================================================================
+  # 启动后自动创建所需的 S3 存储桶，完成后退出。
+  minio-init:
+    image: minio/mc
+    container_name: robotfleet-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    volumes:
+      - ./ops/docker/minio-init.sh:/minio-init.sh:ro
+    entrypoint: ["/bin/sh", "/minio-init.sh"]
+    environment:
+      MINIO_HOST: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-robotfleet}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-robotfleet123}
+
+  # =========================================================================
+  # 数据摄取服务（Cloud Ingestion）
+  # =========================================================================
+  # 订阅 NATS 消息流，接收 actor 上报的轨迹数据（episode），
+  # 进行数据校验、索引编目后写入对象存储供 learner 训练使用。
+  ingestion:
+    build:
+      context: .
+      dockerfile: ops/docker/ingestion.Dockerfile
+    container_name: robotfleet-ingestion
+    depends_on:
+      nats:
+        condition: service_healthy
+    environment:
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+    volumes:
+      - ./configs:/app/configs:ro
+    restart: unless-stopped
+
+  # =========================================================================
+  # 学习器服务（Learner）
+  # =========================================================================
+  # 核心训练节点，从对象存储中采样经验数据进行策略网络训练。
+  # 需要 GPU（CUDA 12.1），定期将新检查点写入共享卷并通过 NATS 广播通知。
+  # 同时暴露 Prometheus 指标端口供监控采集。
+  learner:
+    build:
+      context: .
+      dockerfile: ops/docker/learner.Dockerfile
+    container_name: robotfleet-learner
+    depends_on:
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      ingestion:
+        condition: service_started
+    environment:
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      CONFIG_PATH: ${CONFIG_PATH:-/app/configs/runs/fleet_bc_dummy.yaml}
+      OBJECT_STORE_URI: ${OBJECT_STORE_URI:-s3://robotfleet?endpoint_url=http://minio:9000&access_key=robotfleet&secret_key=robotfleet123}
+      METRICS_PORT: ${METRICS_PORT:-8000}
+    ports:
+      - "8000:8000"   # Prometheus 指标端口
+    volumes:
+      - ./configs:/app/configs:ro
+      - checkpoints:/app/checkpoints
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # =========================================================================
+  # Actor 实例 1
+  # =========================================================================
+  # 策略执行节点，在仿真环境或真实机器人上执行推理，
+  # 采集交互轨迹并通过 NATS 上报给 ingestion 服务。
+  # 通过 WAL（预写日志）机制保证断线时数据不丢失。
+  # 从共享检查点卷中加载 learner 发布的最新模型权重。
+  actor-1:
+    build:
+      context: .
+      dockerfile: ops/docker/actor.Dockerfile
+    container_name: robotfleet-actor-1
+    depends_on:
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      ACTOR_ID: actor-1
+      OBJECT_STORE_URI: ${OBJECT_STORE_URI:-s3://robotfleet?endpoint_url=http://minio:9000&access_key=robotfleet&secret_key=robotfleet123}
+      WAL_DIR: ${WAL_DIR:-/data/wal}
+      CONFIG_PATH: ${CONFIG_PATH:-/app/configs/runs/fleet_bc_dummy.yaml}
+    volumes:
+      - ./configs:/app/configs:ro
+      - checkpoints:/app/checkpoints:ro
+    restart: unless-stopped
+
+  # =========================================================================
+  # Actor 实例 2
+  # =========================================================================
+  # 与 actor-1 配置相同的第二个策略执行节点，用于并行数据采集。
+  # 多 actor 并行可加速在线经验收集，提高训练效率。
+  actor-2:
+    build:
+      context: .
+      dockerfile: ops/docker/actor.Dockerfile
+    container_name: robotfleet-actor-2
+    depends_on:
+      nats:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      NATS_URL: ${NATS_URL:-nats://nats:4222}
+      ACTOR_ID: actor-2
+      OBJECT_STORE_URI: ${OBJECT_STORE_URI:-s3://robotfleet?endpoint_url=http://minio:9000&access_key=robotfleet&secret_key=robotfleet123}
+      WAL_DIR: ${WAL_DIR:-/data/wal}
+      CONFIG_PATH: ${CONFIG_PATH:-/app/configs/runs/fleet_bc_dummy.yaml}
+    volumes:
+      - ./configs:/app/configs:ro
+      - checkpoints:/app/checkpoints:ro
+    restart: unless-stopped

@@ -7,7 +7,7 @@ def test_default_config_fields():
     assert cfg.paligemma_variant == "gemma_2b"
     assert cfg.action_expert_variant == "gemma_300m"
     assert cfg.action_dim == 32
-    assert cfg.action_horizon == 16
+    assert cfg.action_horizon == 50
     assert cfg.max_token_len == 48
     assert cfg.dtype == "bfloat16"
     assert cfg.pi05 is False

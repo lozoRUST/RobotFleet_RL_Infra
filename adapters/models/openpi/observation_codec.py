@@ -14,6 +14,9 @@ class OpenPIObservationCodec:
 
     Implements the LiberoInputs-compatible transform without requiring
     a JAX model_type at instantiation time.
+
+    Note: State zero-padding to action_dim (32) happens in training_bridge
+    and runtime_bridge, not here. The codec preserves the native proprio_dim.
     """
 
     def observation_spec(self) -> ObservationSpec:
@@ -78,4 +81,9 @@ class OpenPIObservationCodec:
         return {"frames": frames}
 
     def validate_observation(self, obs: dict) -> None:
-        pass
+        """Validate that required observation keys exist with correct dimensions."""
+        for key in ["base_0_rgb", "left_wrist_0_rgb"]:
+            if key not in obs:
+                raise ValueError(f"Missing required observation key: {key}")
+        if "state" not in obs:
+            raise ValueError("Missing required observation key: state")

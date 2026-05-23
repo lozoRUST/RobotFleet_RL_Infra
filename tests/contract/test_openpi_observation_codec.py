@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from core.schemas.specs import ObservationSpec
 from adapters.models.openpi.observation_codec import OpenPIObservationCodec
 
@@ -49,7 +50,7 @@ def test_encode_for_inference_missing_wrist_uses_zeros():
         "state": np.zeros(8, dtype=np.float32),
         "prompt": "pick",
     }
-    # Should not raise — uses zeros for missing wrist image
+    # Should not raise -- uses zeros for missing wrist image
     encoded = codec.encode_for_inference(obs)
     assert encoded is not None
 
@@ -63,5 +64,28 @@ def test_encode_for_training_returns_dict():
 
 def test_validate_observation_no_raise():
     codec = OpenPIObservationCodec()
-    obs = {"base_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8), "state": np.zeros(8)}
+    obs = {
+        "base_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+        "left_wrist_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+        "state": np.zeros(8),
+    }
     codec.validate_observation(obs)  # should not raise
+
+
+def test_validate_observation_raises_for_missing_image():
+    """validate_observation should raise ValueError when required keys are missing."""
+    codec = OpenPIObservationCodec()
+    obs = {"state": np.zeros(8)}  # missing base_0_rgb and left_wrist_0_rgb
+    with pytest.raises(ValueError, match="Missing required observation key"):
+        codec.validate_observation(obs)
+
+
+def test_validate_observation_raises_for_missing_state():
+    """validate_observation should raise ValueError when state key is missing."""
+    codec = OpenPIObservationCodec()
+    obs = {
+        "base_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+        "left_wrist_0_rgb": np.zeros((224, 224, 3), dtype=np.uint8),
+    }
+    with pytest.raises(ValueError, match="Missing required observation key.*state"):
+        codec.validate_observation(obs)
