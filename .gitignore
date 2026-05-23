@@ -10,3 +10,6 @@ build/
 *.so
 .pytest_cache/
 .ruff_cache/
+docs/literature/
+docs/project_guidance/
+docs/superpowers/
